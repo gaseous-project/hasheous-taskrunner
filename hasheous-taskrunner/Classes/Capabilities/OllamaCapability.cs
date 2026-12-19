@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Linq;
 using System.Net.Http;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using Hardware.Info;
 using hasheous_taskrunner.Classes.Communication.Clients;
 using hasheous_taskrunner.Classes.Helpers;
 
@@ -211,9 +213,29 @@ namespace hasheous_taskrunner.Classes.Capabilities
         {
             var result = new Dictionary<string, object>();
 
+            // get hardware info
+            IHardwareInfo hardwareInfo = new HardwareInfo();
+            // Only refresh CPU data to keep initialization fast
+            hardwareInfo.RefreshCPUList();
+
             string baseUrl = Configuration?["ollama_url"] as string ?? string.Empty;
             string model = Configuration?["model"] as string ?? string.Empty;
             string prompt = Configuration?["prompt"] as string ?? string.Empty;
+
+            // default context size
+            uint num_ctx = 4096;
+
+            // calculate number of threads based on CPU cores
+            uint num_thread = 0;
+            foreach (var cpu in hardwareInfo.CpuList)
+            {
+                num_thread += cpu.NumberOfCores;
+            }
+            if (num_thread == 0)
+            {
+                // Fallback to logical processors if a virtualized environment hides physical core counts
+                num_thread = (uint)Environment.ProcessorCount;
+            }
 
             int predict = 256;
             if (parameters.ContainsKey("predict"))
@@ -397,6 +419,12 @@ namespace hasheous_taskrunner.Classes.Capabilities
                         ? BuildRagPromptForTags(prompt, topKResults)
                         : BuildRagPromptForSummary(prompt, topKResults);
 
+                    string finalPrompt = embeddingTexts.Count > 0 ? ragPrompt : prompt;
+                    int finalPredict = (embeddingTexts.Count > 0 && isTagGeneration) ? 512 : predict;
+
+                    uint estimatedTokens = (uint)(finalPrompt.Length / 3) + (uint)finalPredict + 128;
+                    num_ctx = Math.Max(1024u, BitOperations.RoundUpToPowerOf2(estimatedTokens));
+
                     // statusUpdate.AddStatus(StatusUpdate.StatusItem.StatusType.Info, "OllamaCapability: Generating response...");
                     var genBody = new
                     {
@@ -406,8 +434,10 @@ namespace hasheous_taskrunner.Classes.Capabilities
                         think = false,
                         options = new
                         {
+                            num_thread = num_thread,
                             num_predict = numPredict,
-                            temperature = temperature
+                            temperature = temperature,
+                            num_ctx = num_ctx
                         }
                     };
                     var genResp = await client.PostAsync<Dictionary<string, object>>("/api/generate", genBody);
@@ -433,6 +463,9 @@ namespace hasheous_taskrunner.Classes.Capabilities
                 }
                 else
                 {
+                    uint estimatedTokens = (uint)(prompt.Length / 3) + (uint)predict + 128;
+                    num_ctx = Math.Max(1024u, BitOperations.RoundUpToPowerOf2(estimatedTokens));
+
                     // statusUpdate.AddStatus(StatusUpdate.StatusItem.StatusType.Info, "OllamaCapability: Generating response...");
                     // Direct generation without chunking
                     var genBody = new
@@ -443,8 +476,10 @@ namespace hasheous_taskrunner.Classes.Capabilities
                         think = false,
                         options = new
                         {
+                            num_thread = num_thread,
                             num_predict = predict,
-                            temperature = temperature
+                            temperature = temperature,
+                            num_ctx = num_ctx
                         }
                     };
                     var genResp = await client.PostAsync<Dictionary<string, object>>("/api/generate", genBody);
