@@ -419,8 +419,11 @@ namespace hasheous_taskrunner.Classes.Capabilities
                         ? BuildRagPromptForTags(prompt, topKResults)
                         : BuildRagPromptForSummary(prompt, topKResults);
 
-                    num_ctx = (uint)(prompt.Length + ragPrompt.Length) * 2;
-                    num_ctx = Math.Max(2048u, BitOperations.RoundUpToPowerOf2((uint)num_ctx));
+                    string finalPrompt = embeddingTexts.Count > 0 ? ragPrompt : prompt;
+                    int finalPredict = (embeddingTexts.Count > 0 && isTagGeneration) ? 512 : predict;
+
+                    uint estimatedTokens = (uint)(finalPrompt.Length / 3) + (uint)finalPredict + 128;
+                    num_ctx = Math.Max(1024u, BitOperations.RoundUpToPowerOf2(estimatedTokens));
 
                     // statusUpdate.AddStatus(StatusUpdate.StatusItem.StatusType.Info, "OllamaCapability: Generating response...");
                     var genBody = new
@@ -431,7 +434,7 @@ namespace hasheous_taskrunner.Classes.Capabilities
                         think = false,
                         options = new
                         {
-                            num_threads = num_thread,
+                            num_thread = num_thread,
                             num_predict = numPredict,
                             temperature = temperature,
                             num_ctx = num_ctx
@@ -460,8 +463,8 @@ namespace hasheous_taskrunner.Classes.Capabilities
                 }
                 else
                 {
-                    num_ctx = (uint)prompt.Length * 2;
-                    num_ctx = Math.Max(2048u, BitOperations.RoundUpToPowerOf2((uint)num_ctx));
+                    uint estimatedTokens = (uint)(prompt.Length / 3) + (uint)predict + 128;
+                    num_ctx = Math.Max(1024u, BitOperations.RoundUpToPowerOf2(estimatedTokens));
 
                     // statusUpdate.AddStatus(StatusUpdate.StatusItem.StatusType.Info, "OllamaCapability: Generating response...");
                     // Direct generation without chunking
@@ -473,7 +476,7 @@ namespace hasheous_taskrunner.Classes.Capabilities
                         think = false,
                         options = new
                         {
-                            num_threads = num_thread,
+                            num_thread = num_thread,
                             num_predict = predict,
                             temperature = temperature,
                             num_ctx = num_ctx
